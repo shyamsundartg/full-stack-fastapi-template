@@ -2,6 +2,7 @@ import uuid
 from datetime import UTC, datetime
 
 from pydantic import EmailStr
+from sqlalchemy import UniqueConstraint
 from sqlmodel import Field, Relationship, SQLModel
 
 
@@ -83,6 +84,16 @@ class ItemUpdate(SQLModel):
     description: str | None = Field(default=None, max_length=255)
 
 
+# Links items to tags: an item can have many tags, and a tag many items
+class ItemTagLink(SQLModel, table=True):
+    item_id: uuid.UUID = Field(
+        foreign_key="item.id", primary_key=True, ondelete="CASCADE"
+    )
+    tag_id: uuid.UUID = Field(
+        foreign_key="tag.id", primary_key=True, ondelete="CASCADE"
+    )
+
+
 # Database model, database table inferred from class name
 class Item(ItemBase, table=True):
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
@@ -91,6 +102,45 @@ class Item(ItemBase, table=True):
         foreign_key="user.id", nullable=False, ondelete="CASCADE"
     )
     owner: User | None = Relationship(back_populates="items")
+    tags: list[Tag] = Relationship(back_populates="items", link_model=ItemTagLink)
+
+
+# Shared properties
+class TagBase(SQLModel):
+    name: str = Field(min_length=1, max_length=50)
+
+
+# Properties to receive on tag creation
+class TagCreate(TagBase):
+    pass
+
+
+# Database model: each user has their own tags, with unique names
+class Tag(TagBase, table=True):
+    __table_args__ = (UniqueConstraint("owner_id", "name"),)
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    created_at: datetime | None = Field(default_factory=get_datetime_utc)
+    owner_id: uuid.UUID = Field(
+        foreign_key="user.id", nullable=False, ondelete="CASCADE"
+    )
+    items: list[Item] = Relationship(back_populates="tags", link_model=ItemTagLink)
+
+
+# Properties to return via API
+class TagPublic(TagBase):
+    id: uuid.UUID
+    created_at: datetime | None = None
+
+
+class TagsPublic(SQLModel):
+    data: list[TagPublic]
+    count: int
+
+
+# Tags to set on an item, replacing the ones it has
+class ItemTagsUpdate(SQLModel):
+    tag_ids: list[uuid.UUID]
 
 
 # Properties to return via API, id is always required
@@ -98,6 +148,7 @@ class ItemPublic(ItemBase):
     id: uuid.UUID
     owner_id: uuid.UUID
     created_at: datetime | None = None
+    tags: list[TagPublic] = []
 
 
 class ItemsPublic(SQLModel):
